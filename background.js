@@ -23,7 +23,7 @@ async function anyDownloadInProgress() {
 async function findAnnaTabs() {
   const tabs = await chrome.tabs.query({});
   return tabs.filter(
-    (t) => t.id && t.url && t.url.startsWith("https://annas-archive.gl/"),
+    (t) => t.id && t.url && t.url.includes("annas-archive.")
   );
 }
 
@@ -36,12 +36,6 @@ async function tryClick(tabId) {
   } catch {
     return false;
   }
-}
-
-async function closeTab(tabId) {
-  try {
-    await chrome.tabs.remove(tabId);
-  } catch { }
 }
 
 async function mainLoop() {
@@ -67,10 +61,8 @@ async function mainLoop() {
     const clicked = await tryClick(tab.id);
     if (clicked) {
       setStatus("clicked", `clicked download on tab ${tab.id}`);
-
-      // allow download to begin, then close tab
-      setTimeout(() => closeTab(tab.id), 1500);
       return;
+      // Notice tab closing was removed from here so we don't interrupt DDoS challenges
     }
   }
 
@@ -80,7 +72,22 @@ async function mainLoop() {
 setInterval(mainLoop, 4000);
 mainLoop();
 
-// popup controls
+// Safely clean up /slow_download/ tabs ONLY AFTER a file download has safely initiated.
+chrome.downloads.onCreated.addListener((downloadItem) => {
+  // Ignore image downloads (in case user manually downloads a picture in another tab)
+  if (downloadItem.mime && downloadItem.mime.includes("image")) return;
+
+  chrome.tabs.query({}, (tabs) => {
+    for (const t of tabs) {
+      // Close tabs that are specifically waiting on the slow_download completion
+      if (t.url && t.url.includes("annas-archive.") && t.url.includes("/slow_download/")) {
+        chrome.tabs.remove(t.id).catch(() => { });
+      }
+    }
+  });
+});
+
+// Handle popup & content script communications
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === "SET_RUNNING") {
     state.running = msg.running;
@@ -96,12 +103,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (msg.type === "CONTENT_CLICKED") {
     setStatus("clicked", `content clicked ${msg.what}`);
+    sendResponse({ ok: true });
+    return;
+  }
 
-    // close tab soon after content-script click
-    if (sender.tab?.id) {
-      setTimeout(() => closeTab(sender.tab.id), 1500);
-    }
-
+  if (msg.type === "LINK_EXPIRED_FALLBACK") {
+    chrome.tabs.query({}, (tabs) => {
+      const annaTabs = tabs.filter(t => t.url && t.url.includes("annas-archive."));
+      const md5Tab = annaTabs.find(t => t.url.includes("/md5/")) || annaTabs[0];
+      if (md5Tab) {
+        chrome.tabs.reload(md5Tab.id); // Reload closest book page
+      }
+      if (sender.tab?.id) {
+        chrome.tabs.remove(sender.tab.id).catch(() => { }); // Close the broken CDN tab
+      }
+    });
     sendResponse({ ok: true });
     return;
   }

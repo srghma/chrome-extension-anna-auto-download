@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
   "name": "Anna Auto Downloader",
-  "version": "1.1",
-  "description": "Auto-clicks download links on annas-archive.gl",
+  "version": "1.2",
+  "description": "Auto-clicks download links and handles rate limits on annas-archive",
   "permissions": ["tabs", "downloads", "scripting", "storage"],
-  "host_permissions": ["https://annas-archive.gl/*"],
+  "host_permissions": ["<all_urls>"],
   "background": {
     "service_worker": "background.js"
   },
@@ -14,7 +14,7 @@
   },
   "content_scripts": [
     {
-      "matches": ["https://annas-archive.gl/*"],
+      "matches": ["<all_urls>"],
       "js": ["content.js"],
       "run_at": "document_idle"
     }
